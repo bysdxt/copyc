@@ -6,8 +6,8 @@ if errorlevel 1 (
   exit /b 1
 )
 set OUT=%~dp0temp\build\release
-if not exist "%OUT%" mkdir "%OUT%"
-if not exist "%OUT%" (
+if not exist "%OUT%\" mkdir "%OUT%"
+if not exist "%OUT%\" (
   echo Failed to create output directory: "%OUT%"
   exit /b 1
 )
