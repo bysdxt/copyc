@@ -7,5 +7,9 @@ if errorlevel 1 (
 )
 set OUT=%~dp0temp\build\release
 if not exist "%OUT%" mkdir "%OUT%"
+if not exist "%OUT%" (
+  echo Failed to create output directory: "%OUT%"
+  exit /b 1
+)
 cl /nologo /W4 /O2 /GS- /Fe:"%OUT%\copyc.exe" /Fo:"%OUT%\\" "%~dp0copyc.c" /link /NODEFAULTLIB /ENTRY:wWinMainCRTStartup /SUBSYSTEM:CONSOLE /OPT:REF /OPT:ICF /STACK:4194304 kernel32.lib shell32.lib
 exit /b %errorlevel%
