@@ -647,7 +647,7 @@ static void BuildSearchPath(size_t srcLen) {
     g_workPath[srcLen + 1] = 0;
 }
 
-static void ProcessDirectory(size_t srcLen, size_t dstLen) {
+static void ProcessDirectory(size_t srcLen, size_t dstLen, BOOL isRoot) {
     static WIN32_FIND_DATAW fd;
     /* 先打印目录行 */
     {
@@ -674,8 +674,15 @@ static void ProcessDirectory(size_t srcLen, size_t dstLen) {
         return;
     }
 
-    /* 确保目标目录存在 */
-    EnsureDirectory(g_dstPath);
+    /* 根目录对：目标根目录必须已存在；子目录：按需创建 */
+    if (isRoot) {
+        if (dstLink == LINK_NOT_EXIST) Fail(L"open destination directory", ERROR_FILE_NOT_FOUND);
+        DWORD attr = GetFileAttributesW(g_dstPath);
+        if (attr == INVALID_FILE_ATTRIBUTES) Fail(L"open destination directory", GetLastError());
+        if (!(attr & FILE_ATTRIBUTE_DIRECTORY)) Fail(L"open destination directory", ERROR_DIRECTORY);
+    } else {
+        EnsureDirectory(g_dstPath);
+    }
 
     /* 第一遍：文件 */
     BuildSearchPath(srcLen);
@@ -706,7 +713,7 @@ static void ProcessDirectory(size_t srcLen, size_t dstLen) {
             (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
             size_t newSrc = AppendNameChecked(g_srcPath, srcLen, fd.cFileName, 1, L"append folder path");
             size_t newDst = AppendNameChecked(g_dstPath, dstLen, fd.cFileName, 1, L"append folder path");
-            ProcessDirectory(newSrc, newDst);
+            ProcessDirectory(newSrc, newDst, FALSE);
             RestorePaths(srcLen, dstLen);
         }
         if (!FindNextFileW(h, &fd)) {
@@ -743,7 +750,7 @@ void WINAPI wWinMainCRTStartup(void) {
         if (hThread == NULL) Fail(L"create progress thread", GetLastError());
     }
 
-    ProcessDirectory((size_t)lstrlenW(g_srcPath), (size_t)lstrlenW(g_dstPath));
+    ProcessDirectory((size_t)lstrlenW(g_srcPath), (size_t)lstrlenW(g_dstPath), TRUE);
 
     if (hThread != NULL) {
         InterlockedExchange(&g_stop, TRUE);
