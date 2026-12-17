@@ -26,7 +26,7 @@ static volatile LONG64 g_readBytes = 0;
 static LARGE_INTEGER g_qpcStart;
 static LARGE_INTEGER g_qpcFreq;
 
-static WCHAR g_origTitle[1024];
+static WCHAR g_origTitle[32768];
 static BOOL g_titleSaved = FALSE;
 static volatile LONG g_titleDisabled = 0;
 
@@ -207,7 +207,7 @@ static void PrintUsage(void) {
 }
 
 static void SaveConsoleTitle(void) {
-    if (GetConsoleTitleW(g_origTitle, 1024) == 0) g_origTitle[0] = 0;
+    if (GetConsoleTitleW(g_origTitle, 32768) == 0) g_origTitle[0] = 0;
     g_titleSaved = TRUE;
 }
 
