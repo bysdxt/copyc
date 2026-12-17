@@ -123,17 +123,18 @@ static WCHAR* AppendSize(WCHAR* p, UINT64 bytes) {
 }
 
 static WCHAR* AppendPercentage(WCHAR* p, UINT64 part, UINT64 total);
+static WCHAR* AppendDisplayPath(WCHAR* p, const WCHAR* path);
 
 static WCHAR* AppendMsg(WCHAR* p, UINT64 readSize, UINT64 writeSize, UINT64 srcSize) {
     if (srcSize == 0) return AppendStr(p, L"0 B -> 0 B");
     p = AppendSize(p, readSize);
-    p = AppendChar(p, L':');
+    p = AppendStr(p, L"( ");
     p = AppendPercentage(p, readSize, srcSize);
-    p = AppendStr(p, L" % -> ");
+    p = AppendStr(p, L" % ) -> ");
     p = AppendSize(p, writeSize);
-    p = AppendChar(p, L':');
+    p = AppendStr(p, L"( ");
     p = AppendPercentage(p, writeSize, srcSize);
-    p = AppendStr(p, L" %");
+    p = AppendStr(p, L" % )");
     return p;
 }
 
@@ -222,7 +223,7 @@ static void Fail(const WCHAR* desc, DWORD code) {
 static void FailSourceSizeMismatch(UINT64 expected, UINT64 actual) {
     WCHAR* p = g_msg;
     p = AppendStr(p, L"Error: source file size mismatch: ");
-    p = AppendStr(p, g_srcPath);
+    p = AppendDisplayPath(p, g_srcPath);
     p = AppendStr(p, L" (expected ");
     p = AppendUInt(p, expected);
     p = AppendStr(p, L", actual ");
@@ -235,7 +236,7 @@ static void FailSourceSizeMismatch(UINT64 expected, UINT64 actual) {
 static void FailDstSizeMismatch(UINT64 expected, UINT64 actual) {
     WCHAR* p = g_msg;
     p = AppendStr(p, L"Error: destination file size mismatch: ");
-    p = AppendStr(p, g_dstPath);
+    p = AppendDisplayPath(p, g_dstPath);
     p = AppendStr(p, L" (expected ");
     p = AppendUInt(p, expected);
     p = AppendStr(p, L", actual ");
@@ -264,8 +265,21 @@ static void PrintMsgWithPadding(WCHAR* msg, int len) {
         for (int i = 0; i < pad; i++) *p++ = L' ';
     }
     *p++ = L'\r';
+    WriteStdout(L"    ", 4);
     WriteStdout(msg, (int)(p - msg));
     if (len > g_lastMsgLen) g_lastMsgLen = len;
+}
+
+/* 输出显示用路径：去掉内部 \\?\ 前缀（UNC 转为 \\server\share\...） */
+static WCHAR* AppendDisplayPath(WCHAR* p, const WCHAR* path) {
+    if (path[0] == L'\\' && path[1] == L'\\' && path[2] == L'?' && path[3] == L'\\') {
+        if (path[4] == L'U' && path[5] == L'N' && path[6] == L'C' && path[7] == L'\\') {
+            p = AppendStr(p, L"\\\\");
+            return AppendStr(p, path + 8);
+        }
+        return AppendStr(p, path + 4);
+    }
+    return AppendStr(p, path);
 }
 
 /* ---------- 中断处理 ---------- */
@@ -420,7 +434,7 @@ static void PrintSkipFile(const WCHAR* side) {
     p = AppendStr(p, L"<<skip>> ");
     p = AppendStr(p, side);
     p = AppendStr(p, L" file is link: ");
-    p = AppendStr(p, StrEq(side, L"src") ? g_srcPath : g_dstPath);
+    p = AppendDisplayPath(p, StrEq(side, L"src") ? g_srcPath : g_dstPath);
     p = AppendStr(p, L"\r\n");
     WriteStdout(g_msg, (int)(p - g_msg));
 }
@@ -430,7 +444,7 @@ static void PrintSkipFolder(const WCHAR* side) {
     p = AppendStr(p, L"<<skip>> ");
     p = AppendStr(p, side);
     p = AppendStr(p, L" folder is link: ");
-    p = AppendStr(p, StrEq(side, L"src") ? g_srcPath : g_dstPath);
+    p = AppendDisplayPath(p, StrEq(side, L"src") ? g_srcPath : g_dstPath);
     p = AppendStr(p, L"\r\n");
     WriteStdout(g_msg, (int)(p - g_msg));
 }
@@ -444,6 +458,7 @@ static LARGE_INTEGER MakeLargeInt(UINT64 v) {
 static void ProcessFile(size_t srcLen, size_t dstLen) {
     (void)dstLen;
     const WCHAR* name = BaseName(g_srcPath, srcLen);
+    WriteStdout(L"  ", 2);
     WriteStdout(name, lstrlenW(name));
     WriteStdout(L"\r\n", 2);
 
@@ -608,6 +623,7 @@ static void ProcessFile(size_t srcLen, size_t dstLen) {
     {
         WCHAR* mp = g_msg;
         mp = AppendMsg(mp, readSize, writeSize, srcSize);
+        WriteStdout(L"    ", 4);
         WriteStdout(g_msg, (int)(mp - g_msg));
         WriteStdout(L"\r\n", 2);
         g_lastMsgLen = 0;
@@ -636,9 +652,9 @@ static void ProcessDirectory(size_t srcLen, size_t dstLen) {
     /* 先打印目录行 */
     {
         WCHAR* p = g_msg;
-        for (size_t i = 0; i < srcLen; i++) *p++ = g_srcPath[i];
+        p = AppendDisplayPath(p, g_srcPath);
         p = AppendStr(p, L" => ");
-        for (size_t i = 0; i < dstLen; i++) *p++ = g_dstPath[i];
+        p = AppendDisplayPath(p, g_dstPath);
         p = AppendStr(p, L"\r\n");
         WriteStdout(g_msg, (int)(p - g_msg));
     }
