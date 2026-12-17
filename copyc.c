@@ -30,6 +30,11 @@ static WCHAR g_origTitle[32768];
 static BOOL g_titleSaved = FALSE;
 static volatile LONG g_titleDisabled = 0;
 
+static HANDLE g_hStdout = NULL;
+static HANDLE g_hStderr = NULL;
+static BOOL g_stdoutIsConsole = FALSE;
+static BOOL g_stderrIsConsole = FALSE;
+
 enum {
     LINK_NONE = 0,
     LINK_SYMLINK,
@@ -181,10 +186,20 @@ static BOOL StrEq(const WCHAR* a, const WCHAR* b) {
 
 /* ---------- 输出 ---------- */
 
+static void InitStdHandles(void) {
+    DWORD mode;
+    g_hStdout = GetStdHandle(STD_OUTPUT_HANDLE);
+    g_hStderr = GetStdHandle(STD_ERROR_HANDLE);
+    g_stdoutIsConsole = (g_hStdout != NULL && g_hStdout != INVALID_HANDLE_VALUE &&
+                         GetConsoleMode(g_hStdout, &mode) != 0);
+    g_stderrIsConsole = (g_hStderr != NULL && g_hStderr != INVALID_HANDLE_VALUE &&
+                         GetConsoleMode(g_hStderr, &mode) != 0);
+}
+
 static void WriteOut(HANDLE h, const WCHAR* str, int len) {
     DWORD written;
-    DWORD mode;
-    if (GetConsoleMode(h, &mode)) {
+    BOOL isConsole = (h == g_hStdout) ? g_stdoutIsConsole : g_stderrIsConsole;
+    if (isConsole) {
         WriteConsoleW(h, str, (DWORD)len, &written, NULL);
     } else {
         WriteFile(h, str, (DWORD)len * sizeof(WCHAR), &written, NULL);
@@ -192,11 +207,11 @@ static void WriteOut(HANDLE h, const WCHAR* str, int len) {
 }
 
 static void WriteStdout(const WCHAR* str, int len) {
-    WriteOut(GetStdHandle(STD_OUTPUT_HANDLE), str, len);
+    WriteOut(g_hStdout, str, len);
 }
 
 static void WriteStderr(const WCHAR* str, int len) {
-    WriteOut(GetStdHandle(STD_ERROR_HANDLE), str, len);
+    WriteOut(g_hStderr, str, len);
 }
 
 static void PrintUsage(void) {
@@ -812,6 +827,7 @@ static void ProcessDirectory(size_t srcLen, size_t dstLen, BOOL isRoot) {
 /* ---------- 入口 ---------- */
 
 void WINAPI wWinMainCRTStartup(void) {
+    InitStdHandles();
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (argv == NULL || argc != 3) {
@@ -828,8 +844,7 @@ void WINAPI wWinMainCRTStartup(void) {
     QueryPerformanceCounter(&g_qpcStart);
 
     HANDLE hThread = NULL;
-    DWORD mode;
-    if (GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), &mode)) {
+    if (g_stdoutIsConsole) {
         SaveConsoleTitle();
         hThread = CreateThread(NULL, 0, RefreshThread, NULL, 0, NULL);
         if (hThread == NULL) Fail(L"create progress thread", GetLastError());
