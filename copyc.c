@@ -21,9 +21,14 @@ static int g_lastMsgLen = 0;
 
 static volatile LONG g_refresh = 0;
 static volatile LONG g_stop = 0;
+static volatile LONG64 g_readBytes = 0;
 
 static LARGE_INTEGER g_qpcStart;
 static LARGE_INTEGER g_qpcFreq;
+
+static WCHAR g_origTitle[1024];
+static BOOL g_titleSaved = FALSE;
+static volatile LONG g_titleDisabled = 0;
 
 enum {
     LINK_NONE = 0,
@@ -107,16 +112,16 @@ static WCHAR* AppendSize(WCHAR* p, UINT64 bytes) {
         name = L"B";
     } else if (bytes >= 1099511627776ULL) {
         unit = 1099511627776ULL;
-        name = L"TB";
+        name = L"TiB";
     } else if (bytes >= 1073741824ULL) {
         unit = 1073741824ULL;
-        name = L"GB";
+        name = L"GiB";
     } else if (bytes >= 1048576ULL) {
         unit = 1048576ULL;
-        name = L"MB";
+        name = L"MiB";
     } else {
         unit = 1024ULL;
-        name = L"KB";
+        name = L"KiB";
     }
     UINT64 intPart = bytes / unit;
     UINT64 rem = bytes % unit;
@@ -201,12 +206,25 @@ static void PrintUsage(void) {
     WriteStderr(usage, lstrlenW(usage));
 }
 
+static void SaveConsoleTitle(void) {
+    if (GetConsoleTitleW(g_origTitle, 1024) == 0) g_origTitle[0] = 0;
+    g_titleSaved = TRUE;
+}
+
+static void RestoreConsoleTitle(void) {
+    if (!g_titleSaved) return;
+    InterlockedExchange(&g_titleDisabled, TRUE);
+    SetConsoleTitleW(g_origTitle);
+    g_titleSaved = FALSE;
+}
+
 static void InternalError(const WCHAR* desc) {
     WCHAR* p = g_msg;
     p = AppendStr(p, L"Error: ");
     p = AppendStr(p, desc);
     p = AppendStr(p, L"\r\n");
     WriteStderr(g_msg, (int)(p - g_msg));
+    RestoreConsoleTitle();
     ExitProcess(1);
 }
 
@@ -229,6 +247,7 @@ static void Fail(const WCHAR* desc, DWORD code) {
     }
     p = AppendStr(p, L"\r\n");
     WriteStderr(g_msg, (int)(p - g_msg));
+    RestoreConsoleTitle();
     ExitProcess(1);
 }
 
@@ -242,6 +261,7 @@ static void FailSourceSizeMismatch(UINT64 expected, UINT64 actual) {
     p = AppendUInt(p, actual);
     p = AppendStr(p, L")\r\n");
     WriteStderr(g_msg, (int)(p - g_msg));
+    RestoreConsoleTitle();
     ExitProcess(1);
 }
 
@@ -255,6 +275,7 @@ static void FailDstSizeMismatch(UINT64 expected, UINT64 actual) {
     p = AppendUInt(p, actual);
     p = AppendStr(p, L")\r\n");
     WriteStderr(g_msg, (int)(p - g_msg));
+    RestoreConsoleTitle();
     ExitProcess(1);
 }
 
@@ -303,17 +324,66 @@ static BOOL WINAPI CtrlHandler(DWORD ctrlType) {
     case CTRL_CLOSE_EVENT:
     case CTRL_LOGOFF_EVENT:
     case CTRL_SHUTDOWN_EVENT:
+        RestoreConsoleTitle();
         TerminateProcess(GetCurrentProcess(), (UINT)-1);
         return TRUE;
     }
     return FALSE;
 }
 
+typedef struct {
+    UINT64 bytes;
+    UINT64 qpc;
+} ReadSample;
+
+static void UpdateConsoleTitleSpeed(UINT64 bytesPerSec) {
+    if (InterlockedCompareExchange(&g_titleDisabled, 0, 0)) return;
+    WCHAR buf[64];
+    WCHAR* p = buf;
+    p = AppendStr(p, L"read ");
+    p = AppendSize(p, bytesPerSec);
+    p = AppendStr(p, L"/s");
+    *p = 0;
+    SetConsoleTitleW(buf);
+}
+
 static DWORD WINAPI RefreshThread(LPVOID param) {
     (void)param;
+    ReadSample samples[10];
+    int count = 0;
+    int next = 0;
+
+    /* 初始采样 */
+    {
+        LARGE_INTEGER now;
+        QueryPerformanceCounter(&now);
+        samples[next].bytes = (UINT64)InterlockedCompareExchange64(&g_readBytes, 0, 0);
+        samples[next].qpc = (UINT64)now.QuadPart;
+        next = (next + 1) % 10;
+        count = 1;
+    }
+
     while (!InterlockedCompareExchange(&g_stop, 0, 0)) {
         Sleep(331);
         InterlockedExchange(&g_refresh, TRUE);
+
+        LARGE_INTEGER now;
+        QueryPerformanceCounter(&now);
+        samples[next].bytes = (UINT64)InterlockedCompareExchange64(&g_readBytes, 0, 0);
+        samples[next].qpc = (UINT64)now.QuadPart;
+        next = (next + 1) % 10;
+        if (count < 10) count++;
+
+        int newestIdx = (next + 10 - 1) % 10;
+        int oldestIdx = (next + 10 - count) % 10;
+        UINT64 deltaBytes = samples[newestIdx].bytes - samples[oldestIdx].bytes;
+        UINT64 deltaQpc = samples[newestIdx].qpc - samples[oldestIdx].qpc;
+        if (deltaQpc > 0 && g_qpcFreq.QuadPart > 0) {
+            UINT64 deltaMs = deltaQpc * 1000ULL / (UINT64)g_qpcFreq.QuadPart;
+            UINT64 speed = 0;
+            if (deltaMs > 0) speed = deltaBytes * 1000ULL / deltaMs;
+            UpdateConsoleTitleSpeed(speed);
+        }
     }
     return 0;
 }
@@ -520,6 +590,7 @@ static void ProcessFile(size_t srcLen, size_t dstLen) {
         DWORD expect = remain >= (UINT64)BLOCK_SIZE ? (DWORD)BLOCK_SIZE : (DWORD)remain;
         DWORD srcRead = 0;
         if (!ReadFile(hSrc, srcBytes, BLOCK_SIZE, &srcRead, NULL)) Fail(L"read source file", GetLastError());
+        InterlockedExchangeAdd64(&g_readBytes, (LONG64)srcRead);
         if (srcRead != expect) {
             LARGE_INTEGER cur;
             if (!GetFileSizeEx(hSrc, &cur)) Fail(L"get source file size", GetLastError());
@@ -528,6 +599,7 @@ static void ProcessFile(size_t srcLen, size_t dstLen) {
         if (!SetFilePointerEx(hDst, MakeLargeInt(offset), NULL, FILE_BEGIN)) Fail(L"seek destination file", GetLastError());
         DWORD dstRead = 0;
         if (!ReadFile(hDst, dstBytes, srcRead, &dstRead, NULL)) Fail(L"read destination file", GetLastError());
+        InterlockedExchangeAdd64(&g_readBytes, (LONG64)dstRead);
 
         int firstDiff = -1;
         int lastDiff = -1;
@@ -758,6 +830,7 @@ void WINAPI wWinMainCRTStartup(void) {
     HANDLE hThread = NULL;
     DWORD mode;
     if (GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), &mode)) {
+        SaveConsoleTitle();
         hThread = CreateThread(NULL, 0, RefreshThread, NULL, 0, NULL);
         if (hThread == NULL) Fail(L"create progress thread", GetLastError());
     }
@@ -812,5 +885,6 @@ void WINAPI wWinMainCRTStartup(void) {
         WriteStdout(g_msg, (int)(p - g_msg));
     }
 
+    RestoreConsoleTitle();
     ExitProcess(0);
 }
