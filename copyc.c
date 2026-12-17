@@ -223,7 +223,9 @@ static void PrintUsage(void) {
 }
 
 static void LockTitle(void) {
-    while (InterlockedCompareExchange(&g_titleLock, 1, 0) != 0) { }
+    while (InterlockedCompareExchange(&g_titleLock, 1, 0) != 0) {
+        Sleep(0);
+    }
 }
 
 static void UnlockTitle(void) {
