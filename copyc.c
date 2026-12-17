@@ -90,6 +90,15 @@ static WCHAR* AppendUInt3(WCHAR* p, UINT64 v) {
     return AppendUInt(p, v);
 }
 
+/* 8 位大写十六进制（不带 0x 前缀） */
+static WCHAR* AppendHex8(WCHAR* p, DWORD v) {
+    static const WCHAR hex[] = L"0123456789ABCDEF";
+    for (int i = 7; i >= 0; i--) {
+        *p++ = hex[(v >> (i * 4)) & 0xF];
+    }
+    return p;
+}
+
 static WCHAR* AppendSize(WCHAR* p, UINT64 bytes) {
     UINT64 unit;
     const WCHAR* name;
@@ -207,6 +216,9 @@ static void Fail(const WCHAR* desc, DWORD code) {
     p = AppendStr(p, desc);
     p = AppendStr(p, L" failed, code ");
     p = AppendUInt(p, code);
+    p = AppendStr(p, L" (0x");
+    p = AppendHex8(p, code);
+    p = AppendStr(p, L")");
     WCHAR sysBuf[512];
     DWORD n = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
                              NULL, code, 0, sysBuf, 512, NULL);
