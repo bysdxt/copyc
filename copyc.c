@@ -29,6 +29,7 @@ static LARGE_INTEGER g_qpcFreq;
 static WCHAR g_origTitle[32768];
 static BOOL g_titleSaved = FALSE;
 static volatile LONG g_titleDisabled = 0;
+static volatile LONG g_titleLock = 0;
 
 static HANDLE g_hStdout = NULL;
 static HANDLE g_hStderr = NULL;
@@ -221,16 +222,29 @@ static void PrintUsage(void) {
     WriteStderr(usage, lstrlenW(usage));
 }
 
+static void LockTitle(void) {
+    while (InterlockedCompareExchange(&g_titleLock, 1, 0) != 0) { }
+}
+
+static void UnlockTitle(void) {
+    InterlockedExchange(&g_titleLock, 0);
+}
+
 static void SaveConsoleTitle(void) {
+    LockTitle();
     if (GetConsoleTitleW(g_origTitle, 32768) == 0) g_origTitle[0] = 0;
     g_titleSaved = TRUE;
+    UnlockTitle();
 }
 
 static void RestoreConsoleTitle(void) {
-    if (!g_titleSaved) return;
-    InterlockedExchange(&g_titleDisabled, TRUE);
-    SetConsoleTitleW(g_origTitle);
-    g_titleSaved = FALSE;
+    LockTitle();
+    if (g_titleSaved) {
+        InterlockedExchange(&g_titleDisabled, TRUE);
+        SetConsoleTitleW(g_origTitle);
+        g_titleSaved = FALSE;
+    }
+    UnlockTitle();
 }
 
 static void InternalError(const WCHAR* desc) {
@@ -352,14 +366,17 @@ typedef struct {
 } ReadSample;
 
 static void UpdateConsoleTitleSpeed(UINT64 bytesPerSec) {
-    if (InterlockedCompareExchange(&g_titleDisabled, 0, 0)) return;
-    WCHAR buf[64];
-    WCHAR* p = buf;
-    p = AppendStr(p, L"read ");
-    p = AppendSize(p, bytesPerSec);
-    p = AppendStr(p, L"/s");
-    *p = 0;
-    SetConsoleTitleW(buf);
+    LockTitle();
+    if (!InterlockedCompareExchange(&g_titleDisabled, 0, 0)) {
+        WCHAR buf[64];
+        WCHAR* p = buf;
+        p = AppendStr(p, L"read ");
+        p = AppendSize(p, bytesPerSec);
+        p = AppendStr(p, L"/s");
+        *p = 0;
+        SetConsoleTitleW(buf);
+    }
+    UnlockTitle();
 }
 
 static DWORD WINAPI RefreshThread(LPVOID param) {
