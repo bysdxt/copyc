@@ -294,32 +294,26 @@ static DWORD WINAPI RefreshThread(LPVOID param) {
 
 /* ---------- 路径处理 ---------- */
 
-static size_t CopyChars(WCHAR* dst, const WCHAR* src, size_t n) {
-    size_t i;
-    for (i = 0; i < n; i++) dst[i] = src[i];
-    return i;
-}
-
 static void BuildAbsPath(const WCHAR* in, WCHAR* out) {
     DWORD n = GetFullPathNameW(in, 32768, g_workPath, NULL);
     if (n == 0) Fail(L"GetFullPathName", GetLastError());
     if (n >= 32768) Fail(L"GetFullPathName", ERROR_FILENAME_EXCED_RANGE);
 
-    WCHAR* p = out;
-    size_t len = 0;
-    if (g_workPath[0] == L'\\' && g_workPath[1] == L'\\' && g_workPath[2] == L'?' && g_workPath[3] == L'\\') {
-        for (DWORD i = 0; i < n; i++) *p++ = g_workPath[i];
-        len = n;
-    } else if (g_workPath[0] == L'\\' && g_workPath[1] == L'\\') {
-        p = AppendStr(p, L"\\\\?\\UNC\\");
-        for (DWORD i = 2; i < n; i++) *p++ = g_workPath[i];
-        len = 8 + (n - 2);
-    } else {
-        p = AppendStr(p, L"\\\\?\\");
-        for (DWORD i = 0; i < n; i++) *p++ = g_workPath[i];
-        len = 4 + n;
-    }
+    BOOL alreadyPrefixed = (n >= 4 && g_workPath[0] == L'\\' && g_workPath[1] == L'\\' &&
+                            g_workPath[2] == L'?' && g_workPath[3] == L'\\');
+    BOOL isUnc = (!alreadyPrefixed && n >= 2 && g_workPath[0] == L'\\' && g_workPath[1] == L'\\');
+    size_t srcStart = alreadyPrefixed ? 0 : (isUnc ? 2 : 0);
+    size_t prefixLen = alreadyPrefixed ? 0 : (isUnc ? 8 : 4);
+    size_t copyLen = (size_t)n - srcStart;
+    size_t len = prefixLen + copyLen;
     if (len > 32767) Fail(L"GetFullPathName", ERROR_FILENAME_EXCED_RANGE);
+
+    WCHAR* p = out;
+    if (!alreadyPrefixed) {
+        if (isUnc) p = AppendStr(p, L"\\\\?\\UNC\\");
+        else p = AppendStr(p, L"\\\\?\\");
+    }
+    for (DWORD i = (DWORD)srcStart; i < n; i++) *p++ = g_workPath[i];
     if (len == 0 || out[len - 1] != L'\\') {
         if (len + 1 > 32767) Fail(L"GetFullPathName", ERROR_FILENAME_EXCED_RANGE);
         out[len++] = L'\\';
@@ -638,6 +632,7 @@ static void BuildSearchPath(size_t srcLen) {
 }
 
 static void ProcessDirectory(size_t srcLen, size_t dstLen) {
+    static WIN32_FIND_DATAW fd;
     /* 先打印目录行 */
     {
         WCHAR* p = g_msg;
@@ -665,8 +660,6 @@ static void ProcessDirectory(size_t srcLen, size_t dstLen) {
 
     /* 确保目标目录存在 */
     EnsureDirectory(g_dstPath);
-
-    WIN32_FIND_DATAW fd;
 
     /* 第一遍：文件 */
     BuildSearchPath(srcLen);
@@ -722,7 +715,7 @@ void WINAPI wWinMainCRTStartup(void) {
     BuildAbsPath(argv[1], g_srcPath);
     BuildAbsPath(argv[2], g_dstPath);
 
-    SetConsoleCtrlHandler(CtrlHandler, TRUE);
+    if (!SetConsoleCtrlHandler(CtrlHandler, TRUE)) Fail(L"set console control handler", GetLastError());
 
     if (!QueryPerformanceFrequency(&g_qpcFreq)) Fail(L"query performance frequency", GetLastError());
     QueryPerformanceCounter(&g_qpcStart);
