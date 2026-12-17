@@ -24,6 +24,8 @@
 - 读取源文件时，若当前长度与打开时记录的 `srcSize` 不一致——变短（读不到预期数据）或变长（能读到更多数据）——均按错误处理：打印错误信息后退出（退出码 1，不打印退出统计）。
   - 检测点与错误格式见 [开发文档.md](开发文档.md) 6.2、8、12 节，测试要点见 13 节第 19、20 条。
   - 错误格式：`Error: source file size mismatch: <src file path> (expected <srcSize>, actual <curSize>)\r\n`。
+- 块大小为常量 `BLOCK_SIZE`（默认 65536），测试时可临时改为 16 便于覆盖多块场景，提交前必须恢复 65536。
+- 用户中断（Ctrl+C、关闭控制台等）：控制台控制处理函数中直接 `TerminateProcess(GetCurrentProcess(), (UINT)-1)`，退出码 -1，不打印统计。
 
 ## 工作约定
 
