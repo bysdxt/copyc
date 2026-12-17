@@ -10,8 +10,10 @@
 
 ## 当前状态
 
-- 阶段：**设计/文档确认阶段，尚未编写任何代码**。
-- 用户明确要求：先把开发文档中不明确的地方全部确认清楚，确认无误后才开始真正开发。未经用户确认，不要创建源码或构建文件。
+- 阶段：文档已确认，已开始实现。源码：[copyc.c](copyc.c)（单文件，UTF-8 带 BOM，含中文注释）。
+- 构建环境：VS 2022 Community（`C:\Program Files\Microsoft Visual Studio\2022\Community`），x64。
+- 构建命令（vcvars64 环境）：`cl /nologo /W4 /O2 /GS- /Fe:<out>\copyc.exe copyc.c /link /NODEFAULTLIB /ENTRY:wWinMainCRTStartup /SUBSYSTEM:CONSOLE kernel32.lib shell32.lib`。
+- 因 `/NODEFAULTLIB`，源码内自带 `memcpy`/`memset` 实现并用 `#pragma function` 禁用内建，避免编译器生成 CRT 调用。
 
 ## 目录约定
 
