@@ -737,10 +737,15 @@ static void ProcessFile(size_t srcLen, size_t dstLen) {
         }
     }
 
-    /* 文件完成输出 */
+    /* 文件完成输出：若比上次刷新短，先补空格再换行，避免残留字符 */
     {
         WCHAR* mp = g_msg;
         mp = AppendMsg(mp, readSize, writeSize, srcSize);
+        int len = (int)(mp - g_msg);
+        if (len < g_lastMsgLen) {
+            int pad = g_lastMsgLen - len;
+            for (int i = 0; i < pad; i++) *mp++ = L' ';
+        }
         WriteStdout(L"    ", 4);
         WriteStdout(g_msg, (int)(mp - g_msg));
         WriteStdout(L"\r\n", 2);
