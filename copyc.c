@@ -218,7 +218,8 @@ static void WriteStderr(const WCHAR* str, int len) {
 static void PrintUsage(void) {
     static const WCHAR usage[] =
         L"Usage: copyc <src dir> <dst dir>\r\n"
-        L"Note: output is UTF-16LE when stdout/stderr is not a console\r\n";
+        L"Note: output is UTF-16LE when stdout/stderr is not a console\r\n"
+        L"Note: any linked file or directory is skipped\r\n";
     WriteStderr(usage, lstrlenW(usage));
 }
 
