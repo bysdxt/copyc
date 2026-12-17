@@ -46,20 +46,20 @@ copyc <src dir> <dst dir>
 输出示例（非控制台，文件内容为 UTF-16LE）：
 
 ```
-L:\data\src\ => L:\data\dst\
-  a.txt
-    1.50 KiB( 100 % ) -> 0 B( 0 % )
-  b.bin
-    1.50 MiB( 100 % ) -> 1.50 MiB( 100 % )
-L:\data\src\sub\ => L:\data\dst\sub\
-  c.txt
-    4 B( 100 % ) -> 4 B( 100 % )
+*L:\data\src\* => *L:\data\dst\*
+ *a.txt*
+  1.50 KiB( 100 % ) -> 0 B( 0 % )
+ *b.bin*
+  1.50 MiB( 100 % ) -> 1.50 MiB( 100 % )
+*L:\data\src\sub\* => *L:\data\dst\sub\*
+ *c.txt*
+  4 B( 100 % ) -> 4 B( 100 % )
 <<skip>> 0 file(s), 0 folder(s)
 <<stat>> read -> write: 1.50 MiB( 100 % ) -> 1.50 MiB( 100 % )
 <<stat>> cpu: 0:00:00.015, elapsed: 0:00:00.005
 ```
 
-容量单位：`B`、`KiB`、`MiB`、`GiB`、`TiB`。显示路径会去掉内部 `\\?\` 前缀。
+容量单位：`B`、`KiB`、`MiB`、`GiB`、`TiB`。显示路径会去掉内部 `\\?\` 前缀，并用 `*...*` 包裹。
 
 ## 测试
 
