@@ -335,10 +335,17 @@ static void PrintMsgWithPadding(WCHAR* msg, int len) {
     if (len > g_lastMsgLen) g_lastMsgLen = len;
 }
 
+static BOOL CharEqNoCase(WCHAR a, WCHAR b) {
+    if (a >= L'a' && a <= L'z') a = (WCHAR)(a - (L'a' - L'A'));
+    if (b >= L'a' && b <= L'z') b = (WCHAR)(b - (L'a' - L'A'));
+    return a == b;
+}
+
 /* 输出显示用路径：去掉内部 \\?\ 前缀（UNC 转为 \\server\share\...） */
 static WCHAR* AppendDisplayPath(WCHAR* p, const WCHAR* path) {
     if (path[0] == L'\\' && path[1] == L'\\' && path[2] == L'?' && path[3] == L'\\') {
-        if (path[4] == L'U' && path[5] == L'N' && path[6] == L'C' && path[7] == L'\\') {
+        if (CharEqNoCase(path[4], L'U') && CharEqNoCase(path[5], L'N') &&
+            CharEqNoCase(path[6], L'C') && path[7] == L'\\') {
             p = AppendStr(p, L"\\\\");
             return AppendStr(p, path + 8);
         }
