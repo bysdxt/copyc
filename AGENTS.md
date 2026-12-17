@@ -12,8 +12,10 @@
 
 - 阶段：文档已确认，已开始实现。源码：[copyc.c](copyc.c)（单文件，UTF-8 带 BOM，含中文注释）。
 - 构建环境：VS 2022 Community（`C:\Program Files\Microsoft Visual Studio\2022\Community`），x64。
-- 构建命令（vcvars64 环境）：`cl /nologo /W4 /O2 /GS- /Fe:<out>\copyc.exe copyc.c /link /NODEFAULTLIB /ENTRY:wWinMainCRTStartup /SUBSYSTEM:CONSOLE kernel32.lib shell32.lib`。
+- 构建脚本：`build_debug.bat`（输出 `temp\build\debug\copyc.exe`，含 PDB）、`build_release.bat`（输出 `temp\build\release\copyc.exe`）。
+- 编译参数：`/W4 /GS- /NODEFAULTLIB /ENTRY:wWinMainCRTStartup /SUBSYSTEM:CONSOLE kernel32.lib shell32.lib`；Debug 为 `/Od /Zi /DEBUG`，Release 为 `/O2 /OPT:REF /OPT:ICF`。
 - 因 `/NODEFAULTLIB`，源码内自带 `memcpy`/`memset` 实现并用 `#pragma function` 禁用内建，避免编译器生成 CRT 调用。
+- 不生成清单文件：所有文件系统 API 均使用 `\\?\` / `\\?\UNC\` 前缀，无需 `longPathAware` 清单（已实测 400+ 字符输入路径可正常处理）。
 
 ## 目录约定
 
