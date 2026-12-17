@@ -7,5 +7,5 @@ if errorlevel 1 (
 )
 set OUT=%~dp0temp\build\debug
 if not exist "%OUT%" mkdir "%OUT%"
-cl /nologo /W4 /Od /Zi /GS- /Fd:"%OUT%\vc.pdb" /Fe:"%OUT%\copyc.exe" /Fo:"%OUT%\\" "%~dp0copyc.c" /link /DEBUG /NODEFAULTLIB /ENTRY:wWinMainCRTStartup /SUBSYSTEM:CONSOLE kernel32.lib shell32.lib
+cl /nologo /W4 /Od /Zi /GS- /Fd:"%OUT%\vc.pdb" /Fe:"%OUT%\copyc.exe" /Fo:"%OUT%\\" "%~dp0copyc.c" /link /DEBUG /NODEFAULTLIB /ENTRY:wWinMainCRTStartup /SUBSYSTEM:CONSOLE /STACK:4194304 kernel32.lib shell32.lib
 exit /b %errorlevel%
