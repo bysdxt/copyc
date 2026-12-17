@@ -778,7 +778,7 @@ void WINAPI wWinMainCRTStartup(void) {
 
     {
         WCHAR* p = g_msg;
-        p = AppendStr(p, L"<<stat>> read/write: ");
+        p = AppendStr(p, L"<<stat>> read -> write: ");
         p = AppendMsg(p, g_totalRead, g_totalWrite, g_totalSrc);
         p = AppendStr(p, L"\r\n");
         WriteStdout(g_msg, (int)(p - g_msg));
