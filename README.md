@@ -14,6 +14,7 @@ English | [简体中文](README.zh-CN.md)
 - Block-wise comparison: full 64 KiB blocks use 8-byte (`UINT64`) comparison, only the last partial block is compared byte by byte.
 - Writes only `[firstDiff, lastDiff]` within each differing block; truncates the target when it is longer than the source.
 - Skips symbolic links, junctions and hard links on either side and prints skip statistics.
+- Rejects overlapping source and target directories (one contains the other, or they are equal).
 - Source file length is verified during reading; if it changes (shorter or longer than recorded at open), the tool reports an error and exits.
 - Progress line refresh every 331 ms when stdout is a real console, with console title showing recent read throughput (e.g. `read 123.45 MiB/s`); original title is restored on exit or interruption.
 - Summary statistics: total read/written bytes and percentages, CPU time and elapsed time.

@@ -7,6 +7,8 @@
 static WCHAR g_srcPath[32768];
 static WCHAR g_dstPath[32768];
 static WCHAR g_workPath[32768];
+static WCHAR g_finalSrc[32768];
+static WCHAR g_finalDst[32768];
 static WCHAR g_msg[65600];
 
 static UINT64 g_srcBuf[BLOCK_SIZE / 8];
@@ -352,6 +354,68 @@ static WCHAR* AppendDisplayPath(WCHAR* p, const WCHAR* path) {
         return AppendStr(p, path + 4);
     }
     return AppendStr(p, path);
+}
+
+/* ---------- 源/目标目录包含关系检查 ---------- */
+
+/* 解析目录最终路径（跟随重解析点、展开 8.3/大小写/映射盘），去掉 \\?\ 前缀并补末尾 '\' */
+static BOOL BuildFinalDirPath(const WCHAR* path, WCHAR* out) {
+    HANDLE h = CreateFileW(path, FILE_READ_ATTRIBUTES,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (h == INVALID_HANDLE_VALUE) return FALSE;
+    BY_HANDLE_FILE_INFORMATION fi;
+    if (!GetFileInformationByHandle(h, &fi) || !(fi.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+        CloseHandle(h);
+        return FALSE;
+    }
+    DWORD n = GetFinalPathNameByHandleW(h, out, 32768, VOLUME_NAME_DOS | FILE_NAME_NORMALIZED);
+    CloseHandle(h);
+    if (n == 0 || n >= 32768) return FALSE;
+    out[n] = 0;
+
+    if (out[0] == L'\\' && out[1] == L'\\' && out[2] == L'?' && out[3] == L'\\') {
+        if (CharEqNoCase(out[4], L'U') && CharEqNoCase(out[5], L'N') &&
+            CharEqNoCase(out[6], L'C') && out[7] == L'\\') {
+            DWORD j = 2;
+            for (DWORD i = 8; i <= n; i++) out[j++] = out[i];
+            n = j - 1;
+        } else {
+            DWORD j = 0;
+            for (DWORD i = 4; i <= n; i++) out[j++] = out[i];
+            n = j - 1;
+        }
+    }
+    if (n == 0 || out[n - 1] != L'\\') {
+        if (n + 1 > 32767) return FALSE;
+        out[n++] = L'\\';
+        out[n] = 0;
+    }
+    return TRUE;
+}
+
+/* 任一方无法解析（不存在/非目录等）返回 FALSE，由后续正常流程报错 */
+static BOOL DirectoriesOverlap(void) {
+    if (!BuildFinalDirPath(g_srcPath, g_finalSrc)) return FALSE;
+    if (!BuildFinalDirPath(g_dstPath, g_finalDst)) return FALSE;
+    int sl = lstrlenW(g_finalSrc);
+    int dl = lstrlenW(g_finalDst);
+    /* 两者都已带末尾 '\'，按前缀比较自动满足组件边界 */
+    BOOL srcInDst = (dl <= sl) && CompareStringOrdinal(g_finalDst, dl, g_finalSrc, dl, TRUE) == CSTR_EQUAL;
+    BOOL dstInSrc = (sl <= dl) && CompareStringOrdinal(g_finalSrc, sl, g_finalDst, sl, TRUE) == CSTR_EQUAL;
+    return srcInDst || dstInSrc;
+}
+
+static void FailDirOverlap(void) {
+    WCHAR* p = g_msg;
+    p = AppendStr(p, L"Error: source and destination directories overlap: *");
+    p = AppendDisplayPath(p, g_srcPath);
+    p = AppendStr(p, L"* and *");
+    p = AppendDisplayPath(p, g_dstPath);
+    p = AppendStr(p, L"*\r\n");
+    WriteStderr(g_msg, (int)(p - g_msg));
+    RestoreConsoleTitle();
+    ExitProcess(1);
 }
 
 /* ---------- 中断处理 ---------- */
@@ -877,6 +941,9 @@ void WINAPI wWinMainCRTStartup(void) {
 
     BuildAbsPath(argv[1], g_srcPath);
     BuildAbsPath(argv[2], g_dstPath);
+
+    /* 源/目标目录相互包含或相同：直接拒绝 */
+    if (DirectoriesOverlap()) FailDirOverlap();
 
     if (!SetConsoleCtrlHandler(CtrlHandler, TRUE)) Fail(L"set console control handler", GetLastError());
 
