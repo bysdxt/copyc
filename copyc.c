@@ -358,20 +358,28 @@ static WCHAR* AppendDisplayPath(WCHAR* p, const WCHAR* path) {
 
 /* ---------- 源/目标目录包含关系检查 ---------- */
 
-/* 解析目录最终路径（跟随重解析点、展开 8.3/大小写/映射盘），去掉 \\?\ 前缀并补末尾 '\' */
-static BOOL BuildFinalDirPath(const WCHAR* path, WCHAR* out) {
+/* 打开根目录并解析最终路径（跟随重解析点、展开 8.3/大小写/映射盘），
+   去掉 \\?\ 前缀并补末尾 '\'；不存在/非目录/失败直接报错退出 */
+static void ResolveRootDir(const WCHAR* path, WCHAR* out, const WCHAR* desc) {
     HANDLE h = CreateFileW(path, FILE_READ_ATTRIBUTES,
                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                            NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
-    if (h == INVALID_HANDLE_VALUE) return FALSE;
+    if (h == INVALID_HANDLE_VALUE) Fail(desc, GetLastError());
     BY_HANDLE_FILE_INFORMATION fi;
-    if (!GetFileInformationByHandle(h, &fi) || !(fi.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+    if (!GetFileInformationByHandle(h, &fi)) {
+        DWORD err = GetLastError();
         CloseHandle(h);
-        return FALSE;
+        Fail(desc, err);
+    }
+    if (!(fi.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+        CloseHandle(h);
+        Fail(desc, ERROR_DIRECTORY);
     }
     DWORD n = GetFinalPathNameByHandleW(h, out, 32768, VOLUME_NAME_DOS | FILE_NAME_NORMALIZED);
+    DWORD err = (n == 0) ? GetLastError() : 0;
     CloseHandle(h);
-    if (n == 0 || n >= 32768) return FALSE;
+    if (n == 0) Fail(L"get final directory path", err);
+    if (n >= 32768) Fail(L"get final directory path", ERROR_FILENAME_EXCED_RANGE);
     out[n] = 0;
 
     if (out[0] == L'\\' && out[1] == L'\\' && out[2] == L'?' && out[3] == L'\\') {
@@ -387,23 +395,23 @@ static BOOL BuildFinalDirPath(const WCHAR* path, WCHAR* out) {
         }
     }
     if (n == 0 || out[n - 1] != L'\\') {
-        if (n + 1 > 32767) return FALSE;
+        if (n + 1 > 32767) Fail(L"get final directory path", ERROR_FILENAME_EXCED_RANGE);
         out[n++] = L'\\';
         out[n] = 0;
     }
-    return TRUE;
 }
 
-/* 任一方无法解析（不存在/非目录等）返回 FALSE，由后续正常流程报错 */
-static BOOL DirectoriesOverlap(void) {
-    if (!BuildFinalDirPath(g_srcPath, g_finalSrc)) return FALSE;
-    if (!BuildFinalDirPath(g_dstPath, g_finalDst)) return FALSE;
+static void FailDirOverlap(void);
+
+static void CheckDirectoriesOverlap(void) {
+    ResolveRootDir(g_srcPath, g_finalSrc, L"open source directory");
+    ResolveRootDir(g_dstPath, g_finalDst, L"open destination directory");
     int sl = lstrlenW(g_finalSrc);
     int dl = lstrlenW(g_finalDst);
     /* 两者都已带末尾 '\'，按前缀比较自动满足组件边界 */
     BOOL srcInDst = (dl <= sl) && CompareStringOrdinal(g_finalDst, dl, g_finalSrc, dl, TRUE) == CSTR_EQUAL;
     BOOL dstInSrc = (sl <= dl) && CompareStringOrdinal(g_finalSrc, sl, g_finalDst, sl, TRUE) == CSTR_EQUAL;
-    return srcInDst || dstInSrc;
+    if (srcInDst || dstInSrc) FailDirOverlap();
 }
 
 static void FailDirOverlap(void) {
@@ -942,8 +950,8 @@ void WINAPI wWinMainCRTStartup(void) {
     BuildAbsPath(argv[1], g_srcPath);
     BuildAbsPath(argv[2], g_dstPath);
 
-    /* 源/目标目录相互包含或相同：直接拒绝 */
-    if (DirectoriesOverlap()) FailDirOverlap();
+    /* 根目录必须存在且是目录；相互包含或相同直接拒绝 */
+    CheckDirectoriesOverlap();
 
     if (!SetConsoleCtrlHandler(CtrlHandler, TRUE)) Fail(L"set console control handler", GetLastError());
 
