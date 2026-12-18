@@ -47,12 +47,12 @@ Example output (non-console, UTF-16LE on disk):
 
 ```
 *L:\data\src\* => *L:\data\dst\*
- *a.txt*
++*a.txt*
   1.50 KiB( 100 % ) -> 0 B( 0 % )
  *b.bin*
   1.50 MiB( 100 % ) -> 1.50 MiB( 100 % )
 *L:\data\src\sub\* => *L:\data\dst\sub\*
- *c.txt*
++*c.txt*
   4 B( 100 % ) -> 4 B( 100 % )
 <<skip>> 0 file(s), 0 folder(s)
 <<stat>> read -> write: 1.50 MiB( 100 % ) -> 1.50 MiB( 100 % )

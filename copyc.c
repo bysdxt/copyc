@@ -582,7 +582,14 @@ static LARGE_INTEGER MakeLargeInt(UINT64 v) {
 static void ProcessFile(size_t srcLen, size_t dstLen) {
     (void)dstLen;
     const WCHAR* name = BaseName(g_srcPath, srcLen);
-    WriteStdout(L" *", 2);
+    /* 目标文件原本不存在（将新建）时前缀用 '+'，否则用空格 */
+    BOOL dstExists = TRUE;
+    DWORD dstAttr = GetFileAttributesW(g_dstPath);
+    if (dstAttr == INVALID_FILE_ATTRIBUTES) {
+        DWORD err = GetLastError();
+        if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) dstExists = FALSE;
+    }
+    WriteStdout(dstExists ? L" *" : L"+*", 2);
     WriteStdout(name, lstrlenW(name));
     WriteStdout(L"*\r\n", 3);
 
