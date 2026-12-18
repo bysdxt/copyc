@@ -11,5 +11,5 @@ if not exist "%OUT%\" (
   echo Failed to create output directory: "%OUT%"
   exit /b 1
 )
-cl /nologo /W4 /Od /Zi /GS- /Fd:"%OUT%\vc.pdb" /Fe:"%OUT%\copyc.exe" /Fo:"%OUT%\\" "%~dp0copyc.c" /link /DEBUG /NODEFAULTLIB /ENTRY:wWinMainCRTStartup /SUBSYSTEM:CONSOLE /STACK:4194304 kernel32.lib shell32.lib
+cl /nologo /W4 /Od /Zi /GS- /Fd:"%OUT%\vc.pdb" /Fe:"%OUT%\copyc.exe" /Fo:"%OUT%\\" "%~dp0copyc.c" /link /DEBUG /NODEFAULTLIB /ENTRY:wWinMainCRTStartup /SUBSYSTEM:CONSOLE /STACK:33554432 kernel32.lib shell32.lib
 exit /b %errorlevel%

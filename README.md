@@ -30,7 +30,7 @@ build_debug.bat     :: outputs temp\build\debug\copyc.exe (with PDB)
 build_release.bat   :: outputs temp\build\release\copyc.exe
 ```
 
-Compiler/linker flags: `/W4 /GS- /NODEFAULTLIB /ENTRY:wWinMainCRTStartup /SUBSYSTEM:CONSOLE /STACK:4194304 kernel32.lib shell32.lib` (Debug adds `/Od /Zi /DEBUG`; Release adds `/O2 /OPT:REF /OPT:ICF`).
+Compiler/linker flags: `/W4 /GS- /NODEFAULTLIB /ENTRY:wWinMainCRTStartup /SUBSYSTEM:CONSOLE /STACK:33554432 kernel32.lib shell32.lib` (Debug adds `/Od /Zi /DEBUG`; Release adds `/O2 /OPT:REF /OPT:ICF`).
 
 ## Usage
 

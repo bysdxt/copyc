@@ -30,7 +30,7 @@ build_debug.bat     :: 输出 temp\build\debug\copyc.exe（含 PDB）
 build_release.bat   :: 输出 temp\build\release\copyc.exe
 ```
 
-编译/链接参数：`/W4 /GS- /NODEFAULTLIB /ENTRY:wWinMainCRTStartup /SUBSYSTEM:CONSOLE /STACK:4194304 kernel32.lib shell32.lib`（Debug 额外 `/Od /Zi /DEBUG`；Release 额外 `/O2 /OPT:REF /OPT:ICF`）。
+编译/链接参数：`/W4 /GS- /NODEFAULTLIB /ENTRY:wWinMainCRTStartup /SUBSYSTEM:CONSOLE /STACK:33554432 kernel32.lib shell32.lib`（Debug 额外 `/Od /Zi /DEBUG`；Release 额外 `/O2 /OPT:REF /OPT:ICF`）。
 
 ## 用法
 
