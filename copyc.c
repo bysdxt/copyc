@@ -902,8 +902,8 @@ static void ProcessDirectory(size_t srcLen, size_t dstLen, BOOL isRoot) {
     for (;;) {
         if (!StrEq(fd.cFileName, L".") && !StrEq(fd.cFileName, L"..") &&
             !(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
-            size_t newSrc = AppendNameChecked(g_srcPath, srcLen, fd.cFileName, 0, L"append file path");
-            size_t newDst = AppendNameChecked(g_dstPath, dstLen, fd.cFileName, 0, L"append file path");
+            size_t newSrc = AppendNameChecked(g_srcPath, srcLen, fd.cFileName, 0, L"append source file path");
+            size_t newDst = AppendNameChecked(g_dstPath, dstLen, fd.cFileName, 0, L"append destination file path");
             ProcessFile(newSrc, newDst);
             RestorePaths(srcLen, dstLen);
         }
@@ -922,8 +922,8 @@ static void ProcessDirectory(size_t srcLen, size_t dstLen, BOOL isRoot) {
     for (;;) {
         if (!StrEq(fd.cFileName, L".") && !StrEq(fd.cFileName, L"..") &&
             (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
-            size_t newSrc = AppendNameChecked(g_srcPath, srcLen, fd.cFileName, 1, L"append folder path");
-            size_t newDst = AppendNameChecked(g_dstPath, dstLen, fd.cFileName, 1, L"append folder path");
+            size_t newSrc = AppendNameChecked(g_srcPath, srcLen, fd.cFileName, 1, L"append source folder path");
+            size_t newDst = AppendNameChecked(g_dstPath, dstLen, fd.cFileName, 1, L"append destination folder path");
             ProcessDirectory(newSrc, newDst, FALSE);
             RestorePaths(srcLen, dstLen);
         }
