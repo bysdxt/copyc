@@ -751,8 +751,8 @@ static void ProcessFile(size_t srcLen, size_t dstLen) {
                     Fail(L"get destination file attributes", e);
                 }
                 if (bi.FileAttributes & FILE_ATTRIBUTE_READONLY) {
-                    DWORD attrs = bi.FileAttributes & COPY_ATTR_MASK & ~FILE_ATTRIBUTE_READONLY;
-                    bi.FileAttributes = attrs ? attrs : FILE_ATTRIBUTE_NORMAL;
+                    bi.FileAttributes &= ~FILE_ATTRIBUTE_READONLY;
+                    if (bi.FileAttributes == 0) bi.FileAttributes = FILE_ATTRIBUTE_NORMAL;
                     if (!SetFileInformationByHandle(hMeta, FileBasicInfo, &bi, sizeof(bi))) {
                         DWORD e = GetLastError();
                         CloseHandle(hMeta);
@@ -920,10 +920,13 @@ static void ProcessFile(size_t srcLen, size_t dstLen) {
         if (!GetFileInformationByHandleEx(hDst, FileBasicInfo, &dstInfo, sizeof(dstInfo))) {
             Fail(L"get destination file attributes", GetLastError());
         }
-        DWORD newAttr = srcInfo.FileAttributes & COPY_ATTR_MASK;
-        if (newAttr == 0) newAttr = FILE_ATTRIBUTE_NORMAL;
-        if (dstInfo.FileAttributes != newAttr) {
-            dstInfo.FileAttributes = newAttr;
+        /* 只改掩码内的位，保留目标掩码外的属性（压缩/稀疏/加密等） */
+        DWORD desired = (dstInfo.FileAttributes & ~COPY_ATTR_MASK) |
+                        (srcInfo.FileAttributes & COPY_ATTR_MASK);
+        if (desired & ~FILE_ATTRIBUTE_NORMAL) desired &= ~FILE_ATTRIBUTE_NORMAL;
+        if (desired == 0) desired = FILE_ATTRIBUTE_NORMAL;
+        if (dstInfo.FileAttributes != desired) {
+            dstInfo.FileAttributes = desired;
             if (!SetFileInformationByHandle(hDst, FileBasicInfo, &dstInfo, sizeof(dstInfo))) {
                 Fail(L"set destination file attributes", GetLastError());
             }
