@@ -4,10 +4,9 @@
 
 #define BLOCK_SIZE 65536
 
-/* 可从源文件复制到目标文件的基本属性（压缩/加密/稀疏/重解析等系统属性不在内） */
+/* 可从源文件复制到目标文件的基本属性（只保留确定可设的位；压缩/加密/稀疏/重解析/临时/脱机等不在内） */
 #define COPY_ATTR_MASK (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | \
-                        FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_TEMPORARY | FILE_ATTRIBUTE_OFFLINE | \
-                        FILE_ATTRIBUTE_NOT_CONTENT_INDEXED)
+                        FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED)
 
 static WCHAR g_srcPath[32768];
 static WCHAR g_dstPath[32768];
@@ -220,7 +219,16 @@ static void WriteOut(HANDLE h, const WCHAR* str, int len) {
             remain -= (int)written;
         }
     } else {
-        WriteFile(h, str, (DWORD)len * sizeof(WCHAR), &written, NULL);
+        const WCHAR* p = str;
+        int remain = len;
+        while (remain > 0) {
+            written = 0;
+            if (!WriteFile(h, p, (DWORD)remain * sizeof(WCHAR), &written, NULL) || written == 0) break;
+            DWORD chars = written / sizeof(WCHAR);
+            if (chars == 0) break;
+            p += chars;
+            remain -= (int)chars;
+        }
     }
 }
 
@@ -236,7 +244,7 @@ static void PrintUsage(void) {
     static const WCHAR usage[] =
         L"Usage: copyc <src dir> <dst dir>\r\n"
         L"Note: output is UTF-16LE when stdout/stderr is not a console\r\n"
-        L"Note: any link or reparse point (file or directory) is skipped\r\n";
+        L"Note: links/reparse points inside the dirs are skipped; root links are followed\r\n";
     WriteStderr(usage, lstrlenW(usage));
 }
 
@@ -357,7 +365,7 @@ static BOOL CharEqNoCase(WCHAR a, WCHAR b) {
     return a == b;
 }
 
-/* 输出显示用路径：去掉内部 \\?\ 前缀（UNC 转为 \\server\share\...） */
+/* 输出显示用路径：去掉内部 \\?\ 前缀（UNC 转为 \\server\share\...；非盘符卷保留原样） */
 static WCHAR* AppendDisplayPath(WCHAR* p, const WCHAR* path) {
     if (path[0] == L'\\' && path[1] == L'\\' && path[2] == L'?' && path[3] == L'\\') {
         if (CharEqNoCase(path[4], L'U') && CharEqNoCase(path[5], L'N') &&
@@ -365,7 +373,10 @@ static WCHAR* AppendDisplayPath(WCHAR* p, const WCHAR* path) {
             p = AppendStr(p, L"\\\\");
             return AppendStr(p, path + 8);
         }
-        return AppendStr(p, path + 4);
+        BOOL isDrive = ((path[4] >= L'A' && path[4] <= L'Z') || (path[4] >= L'a' && path[4] <= L'z')) &&
+                       path[5] == L':';
+        if (isDrive) return AppendStr(p, path + 4);
+        return AppendStr(p, path);
     }
     return AppendStr(p, path);
 }
@@ -720,7 +731,7 @@ static void ProcessFile(size_t srcLen, size_t dstLen) {
             Fail(L"create destination file", lastErr);
         }
         if (lastErr == ERROR_ACCESS_DENIED && tries == 0) {
-            HANDLE hMeta = CreateFileW(g_dstPath, FILE_READ_ATTRIBUTES,
+            HANDLE hMeta = CreateFileW(g_dstPath, FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES,
                                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                        NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
             if (hMeta != INVALID_HANDLE_VALUE) {
@@ -732,24 +743,26 @@ static void ProcessFile(size_t srcLen, size_t dstLen) {
                     g_skipFiles++;
                     return;
                 }
-                BY_HANDLE_FILE_INFORMATION fi;
-                if (!GetFileInformationByHandle(hMeta, &fi)) {
+                FILE_BASIC_INFO bi;
+                if (!GetFileInformationByHandleEx(hMeta, FileBasicInfo, &bi, sizeof(bi))) {
                     DWORD e = GetLastError();
                     CloseHandle(hMeta);
                     CloseHandle(hSrc);
-                    Fail(L"get file information", e);
+                    Fail(L"get destination file attributes", e);
                 }
-                CloseHandle(hMeta);
-                if (fi.dwFileAttributes & FILE_ATTRIBUTE_READONLY) {
-                    DWORD attrs = fi.dwFileAttributes & COPY_ATTR_MASK & ~FILE_ATTRIBUTE_READONLY;
-                    if (attrs == 0) attrs = FILE_ATTRIBUTE_NORMAL;
-                    if (!SetFileAttributesW(g_dstPath, attrs)) {
+                if (bi.FileAttributes & FILE_ATTRIBUTE_READONLY) {
+                    DWORD attrs = bi.FileAttributes & COPY_ATTR_MASK & ~FILE_ATTRIBUTE_READONLY;
+                    bi.FileAttributes = attrs ? attrs : FILE_ATTRIBUTE_NORMAL;
+                    if (!SetFileInformationByHandle(hMeta, FileBasicInfo, &bi, sizeof(bi))) {
                         DWORD e = GetLastError();
+                        CloseHandle(hMeta);
                         CloseHandle(hSrc);
                         Fail(L"clear destination read-only attribute", e);
                     }
+                    CloseHandle(hMeta);
                     continue;
                 }
+                CloseHandle(hMeta);
             }
             CloseHandle(hSrc);
             Fail(L"open destination file", lastErr);
@@ -898,16 +911,26 @@ static void ProcessFile(size_t srcLen, size_t dstLen) {
         }
     }
 
-    /* 关闭句柄后复制源文件基本属性（不复制时间戳/ACL/ADS） */
+    /* 在句柄上复制源文件基本属性（不复制时间戳/ACL/ADS，保留目标时间戳） */
+    {
+        FILE_BASIC_INFO srcInfo, dstInfo;
+        if (!GetFileInformationByHandleEx(hSrc, FileBasicInfo, &srcInfo, sizeof(srcInfo))) {
+            Fail(L"get source file attributes", GetLastError());
+        }
+        if (!GetFileInformationByHandleEx(hDst, FileBasicInfo, &dstInfo, sizeof(dstInfo))) {
+            Fail(L"get destination file attributes", GetLastError());
+        }
+        DWORD newAttr = srcInfo.FileAttributes & COPY_ATTR_MASK;
+        if (newAttr == 0) newAttr = FILE_ATTRIBUTE_NORMAL;
+        if (dstInfo.FileAttributes != newAttr) {
+            dstInfo.FileAttributes = newAttr;
+            if (!SetFileInformationByHandle(hDst, FileBasicInfo, &dstInfo, sizeof(dstInfo))) {
+                Fail(L"set destination file attributes", GetLastError());
+            }
+        }
+    }
     CloseHandle(hDst);
     CloseHandle(hSrc);
-    {
-        DWORD srcAttr = GetFileAttributesW(g_srcPath);
-        if (srcAttr == INVALID_FILE_ATTRIBUTES) Fail(L"get source file attributes", GetLastError());
-        DWORD newAttr = srcAttr & COPY_ATTR_MASK;
-        if (newAttr == 0) newAttr = FILE_ATTRIBUTE_NORMAL;
-        if (!SetFileAttributesW(g_dstPath, newAttr)) Fail(L"set destination file attributes", GetLastError());
-    }
 
     /* 文件完成输出：若比上次刷新短，先补空格再换行，避免残留字符 */
     {
