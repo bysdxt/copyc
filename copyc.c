@@ -4,6 +4,11 @@
 
 #define BLOCK_SIZE 65536
 
+/* 可从源文件复制到目标文件的基本属性（压缩/加密/稀疏/重解析等系统属性不在内） */
+#define COPY_ATTR_MASK (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | \
+                        FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_TEMPORARY | FILE_ATTRIBUTE_OFFLINE | \
+                        FILE_ATTRIBUTE_NOT_CONTENT_INDEXED)
+
 static WCHAR g_srcPath[32768];
 static WCHAR g_dstPath[32768];
 static WCHAR g_workPath[32768];
@@ -43,6 +48,7 @@ enum {
     LINK_SYMLINK,
     LINK_JUNCTION,
     LINK_HARDLINK,
+    LINK_REPARSE,     /* 其他重解析点（WOF 压缩、dedup、云占位等），一律跳过 */
     LINK_NOT_EXIST
 };
 
@@ -150,11 +156,11 @@ static WCHAR* AppendDisplayPath(WCHAR* p, const WCHAR* path);
 static WCHAR* AppendMsg(WCHAR* p, UINT64 readSize, UINT64 writeSize, UINT64 srcSize) {
     if (srcSize == 0) return AppendStr(p, L"0 B -> 0 B");
     p = AppendSize(p, readSize);
-    p = AppendStr(p, L"( ");
+    p = AppendStr(p, L" ( ");
     p = AppendPercentage(p, readSize, srcSize);
     p = AppendStr(p, L" % ) -> ");
     p = AppendSize(p, writeSize);
-    p = AppendStr(p, L"( ");
+    p = AppendStr(p, L" ( ");
     p = AppendPercentage(p, writeSize, srcSize);
     p = AppendStr(p, L" % )");
     return p;
@@ -203,7 +209,16 @@ static void WriteOut(HANDLE h, const WCHAR* str, int len) {
     DWORD written;
     BOOL isConsole = (h == g_hStdout) ? g_stdoutIsConsole : g_stderrIsConsole;
     if (isConsole) {
-        WriteConsoleW(h, str, (DWORD)len, &written, NULL);
+        /* 分块写，避免超长目录行触发旧系统 WriteConsoleW 单次长度限制 */
+        const WCHAR* p = str;
+        int remain = len;
+        while (remain > 0) {
+            DWORD chunk = remain > 16384 ? 16384 : (DWORD)remain;
+            written = 0;
+            if (!WriteConsoleW(h, p, chunk, &written, NULL) || written == 0) break;
+            p += written;
+            remain -= (int)written;
+        }
     } else {
         WriteFile(h, str, (DWORD)len * sizeof(WCHAR), &written, NULL);
     }
@@ -221,7 +236,7 @@ static void PrintUsage(void) {
     static const WCHAR usage[] =
         L"Usage: copyc <src dir> <dst dir>\r\n"
         L"Note: output is UTF-16LE when stdout/stderr is not a console\r\n"
-        L"Note: any linked file or directory is skipped\r\n";
+        L"Note: any link or reparse point (file or directory) is skipped\r\n";
     WriteStderr(usage, lstrlenW(usage));
 }
 
@@ -237,8 +252,7 @@ static void UnlockTitle(void) {
 
 static void SaveConsoleTitle(void) {
     LockTitle();
-    if (GetConsoleTitleW(g_origTitle, 32768) == 0) g_origTitle[0] = 0;
-    g_titleSaved = TRUE;
+    if (GetConsoleTitleW(g_origTitle, 32768) > 0) g_titleSaved = TRUE;
     UnlockTitle();
 }
 
@@ -359,7 +373,7 @@ static WCHAR* AppendDisplayPath(WCHAR* p, const WCHAR* path) {
 /* ---------- 源/目标目录包含关系检查 ---------- */
 
 /* 打开根目录并解析最终路径（跟随重解析点、展开 8.3/大小写/映射盘），
-   去掉 \\?\ 前缀并补末尾 '\'；不存在/非目录/失败直接报错退出 */
+   保留 \\?\ / \\?\UNC\ 前缀并补末尾 '\'；不存在/非目录/失败直接报错退出 */
 static void ResolveRootDir(const WCHAR* path, WCHAR* out, const WCHAR* desc) {
     HANDLE h = CreateFileW(path, FILE_READ_ATTRIBUTES,
                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -382,18 +396,6 @@ static void ResolveRootDir(const WCHAR* path, WCHAR* out, const WCHAR* desc) {
     if (n >= 32768) Fail(L"get final directory path", ERROR_FILENAME_EXCED_RANGE);
     out[n] = 0;
 
-    if (out[0] == L'\\' && out[1] == L'\\' && out[2] == L'?' && out[3] == L'\\') {
-        if (CharEqNoCase(out[4], L'U') && CharEqNoCase(out[5], L'N') &&
-            CharEqNoCase(out[6], L'C') && out[7] == L'\\') {
-            DWORD j = 2;
-            for (DWORD i = 8; i <= n; i++) out[j++] = out[i];
-            n = j - 1;
-        } else {
-            DWORD j = 0;
-            for (DWORD i = 4; i <= n; i++) out[j++] = out[i];
-            n = j - 1;
-        }
-    }
     if (n == 0 || out[n - 1] != L'\\') {
         if (n + 1 > 32767) Fail(L"get final directory path", ERROR_FILENAME_EXCED_RANGE);
         out[n++] = L'\\';
@@ -402,6 +404,10 @@ static void ResolveRootDir(const WCHAR* path, WCHAR* out, const WCHAR* desc) {
 }
 
 static void FailDirOverlap(void);
+
+static void CopyWideString(WCHAR* dst, const WCHAR* src) {
+    while ((*dst++ = *src++) != 0) { }
+}
 
 static void CheckDirectoriesOverlap(void) {
     ResolveRootDir(g_srcPath, g_finalSrc, L"open source directory");
@@ -412,6 +418,9 @@ static void CheckDirectoriesOverlap(void) {
     BOOL srcInDst = (dl <= sl) && CompareStringOrdinal(g_finalDst, dl, g_finalSrc, dl, TRUE) == CSTR_EQUAL;
     BOOL dstInSrc = (sl <= dl) && CompareStringOrdinal(g_finalSrc, sl, g_finalDst, sl, TRUE) == CSTR_EQUAL;
     if (srcInDst || dstInSrc) FailDirOverlap();
+    /* 根目录是链接时跟随到解析后的真实目录（内部路径改用最终路径） */
+    CopyWideString(g_srcPath, g_finalSrc);
+    CopyWideString(g_dstPath, g_finalDst);
 }
 
 static void FailDirOverlap(void) {
@@ -556,7 +565,28 @@ static void RestorePaths(size_t srcLen, size_t dstLen) {
     g_dstPath[dstLen] = 0;
 }
 
-/* ---------- 链接检测 ---------- */
+/* ---------- 链接/重解析点检测 ---------- */
+
+/* 在已打开的句柄上判断类型（不关闭句柄） */
+static int CheckHandleType(HANDLE h, BOOL isDir) {
+    FILE_ATTRIBUTE_TAG_INFO tag;
+    if (!GetFileInformationByHandleEx(h, FileAttributeTagInfo, &tag, sizeof(tag))) {
+        Fail(L"get file attribute tag", GetLastError());
+    }
+    if (tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
+        if (tag.ReparseTag == IO_REPARSE_TAG_SYMLINK) return LINK_SYMLINK;
+        if (tag.ReparseTag == IO_REPARSE_TAG_MOUNT_POINT) return LINK_JUNCTION;
+        return LINK_REPARSE;
+    }
+    if (!isDir) {
+        BY_HANDLE_FILE_INFORMATION fi;
+        if (!GetFileInformationByHandle(h, &fi)) {
+            Fail(L"get file information", GetLastError());
+        }
+        if (fi.nNumberOfLinks > 1) return LINK_HARDLINK;
+    }
+    return LINK_NONE;
+}
 
 static int IsLink(const WCHAR* path, BOOL isDir) {
     DWORD flags = FILE_FLAG_OPEN_REPARSE_POINT | (isDir ? FILE_FLAG_BACKUP_SEMANTICS : 0);
@@ -570,26 +600,7 @@ static int IsLink(const WCHAR* path, BOOL isDir) {
         }
         Fail(isDir ? L"open directory for link check" : L"open file for link check", err);
     }
-    FILE_ATTRIBUTE_TAG_INFO tag;
-    if (!GetFileInformationByHandleEx(h, FileAttributeTagInfo, &tag, sizeof(tag))) {
-        DWORD err = GetLastError();
-        CloseHandle(h);
-        Fail(L"get file attribute tag", err);
-    }
-    int result = LINK_NONE;
-    if (tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
-        if (tag.ReparseTag == IO_REPARSE_TAG_SYMLINK) result = LINK_SYMLINK;
-        else if (tag.ReparseTag == IO_REPARSE_TAG_MOUNT_POINT) result = LINK_JUNCTION;
-    }
-    if (result == LINK_NONE && !isDir) {
-        BY_HANDLE_FILE_INFORMATION fi;
-        if (!GetFileInformationByHandle(h, &fi)) {
-            DWORD err = GetLastError();
-            CloseHandle(h);
-            Fail(L"get file information", err);
-        }
-        if (fi.nNumberOfLinks > 1) result = LINK_HARDLINK;
-    }
+    int result = CheckHandleType(h, isDir);
     CloseHandle(h);
     return result;
 }
@@ -618,28 +629,36 @@ static void EnsureDirectory(const WCHAR* pathWithSlash) {
     if (err == ERROR_ALREADY_EXISTS) {
         DWORD attr = GetFileAttributesW(g_workPath);
         if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) return;
-        Fail(L"create directory", ERROR_ALREADY_EXISTS);
+        Fail(L"create directory", ERROR_FILE_EXISTS);
     }
     Fail(L"create directory", err);
 }
 
 /* ---------- 文件处理 ---------- */
 
-static void PrintSkipFile(const WCHAR* side) {
+static const WCHAR* SkipReason(int type) {
+    return type == LINK_REPARSE ? L"is reparse point" : L"is link";
+}
+
+static void PrintSkipFile(const WCHAR* side, int type) {
     WCHAR* p = g_msg;
     p = AppendStr(p, L"<<skip>> ");
     p = AppendStr(p, side);
-    p = AppendStr(p, L" file is link: *");
+    p = AppendStr(p, L" file ");
+    p = AppendStr(p, SkipReason(type));
+    p = AppendStr(p, L": *");
     p = AppendDisplayPath(p, StrEq(side, L"src") ? g_srcPath : g_dstPath);
     p = AppendStr(p, L"*\r\n");
     WriteStdout(g_msg, (int)(p - g_msg));
 }
 
-static void PrintSkipFolder(const WCHAR* side) {
+static void PrintSkipFolder(const WCHAR* side, int type) {
     WCHAR* p = g_msg;
     p = AppendStr(p, L"<<skip>> ");
     p = AppendStr(p, side);
-    p = AppendStr(p, L" folder is link: *");
+    p = AppendStr(p, L" folder ");
+    p = AppendStr(p, SkipReason(type));
+    p = AppendStr(p, L": *");
     p = AppendDisplayPath(p, StrEq(side, L"src") ? g_srcPath : g_dstPath);
     p = AppendStr(p, L"*\r\n");
     WriteStdout(g_msg, (int)(p - g_msg));
@@ -665,35 +684,90 @@ static void ProcessFile(size_t srcLen, size_t dstLen) {
     WriteStdout(name, lstrlenW(name));
     WriteStdout(L"*\r\n", 3);
 
-    int link = IsLink(g_srcPath, FALSE);
-    if (link == LINK_NOT_EXIST) Fail(L"open source file", ERROR_FILE_NOT_FOUND);
-    if (link != LINK_NONE) {
-        PrintSkipFile(L"src");
-        g_skipFiles++;
-        return;
-    }
-    link = IsLink(g_dstPath, FALSE);
-    if (link != LINK_NONE && link != LINK_NOT_EXIST) {
-        PrintSkipFile(L"dst");
-        g_skipFiles++;
-        return;
-    }
-
+    /* 打开源文件，并在同一句柄上完成链接/重解析点/硬链接检测（避免 TOCTOU） */
     HANDLE hSrc = CreateFileW(g_srcPath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                              NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (hSrc == INVALID_HANDLE_VALUE) Fail(L"open source file", GetLastError());
-
-    HANDLE hDst = CreateFileW(g_dstPath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ,
-                              NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (hDst == INVALID_HANDLE_VALUE) {
+                              NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (hSrc == INVALID_HANDLE_VALUE) {
         DWORD err = GetLastError();
-        if (err == ERROR_FILE_NOT_FOUND) {
-            hDst = CreateFileW(g_dstPath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ,
-                               NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-            if (hDst == INVALID_HANDLE_VALUE) Fail(L"create destination file", GetLastError());
-        } else {
-            Fail(L"open destination file", err);
+        if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND || err == ERROR_INVALID_NAME) {
+            Fail(L"open source file", ERROR_FILE_NOT_FOUND);
         }
+        Fail(L"open source file", err);
+    }
+    int srcType = CheckHandleType(hSrc, FALSE);
+    if (srcType != LINK_NONE) {
+        CloseHandle(hSrc);
+        PrintSkipFile(L"src", srcType);
+        g_skipFiles++;
+        return;
+    }
+
+    /* 打开/创建目标文件并在同一句柄上复检类型；只读目标先清只读位再重试 */
+    HANDLE hDst = INVALID_HANDLE_VALUE;
+    DWORD lastErr = 0;
+    for (int tries = 0; tries < 3 && hDst == INVALID_HANDLE_VALUE; tries++) {
+        hDst = CreateFileW(g_dstPath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ,
+                           NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+        if (hDst != INVALID_HANDLE_VALUE) break;
+        lastErr = GetLastError();
+        if (lastErr == ERROR_FILE_NOT_FOUND) {
+            hDst = CreateFileW(g_dstPath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ,
+                               NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+            if (hDst != INVALID_HANDLE_VALUE) break;
+            lastErr = GetLastError();
+            if (lastErr == ERROR_FILE_EXISTS) continue; /* 并发创建，重试打开 */
+            CloseHandle(hSrc);
+            Fail(L"create destination file", lastErr);
+        }
+        if (lastErr == ERROR_ACCESS_DENIED && tries == 0) {
+            HANDLE hMeta = CreateFileW(g_dstPath, FILE_READ_ATTRIBUTES,
+                                       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                       NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+            if (hMeta != INVALID_HANDLE_VALUE) {
+                int dstType = CheckHandleType(hMeta, FALSE);
+                if (dstType != LINK_NONE) {
+                    CloseHandle(hMeta);
+                    CloseHandle(hSrc);
+                    PrintSkipFile(L"dst", dstType);
+                    g_skipFiles++;
+                    return;
+                }
+                BY_HANDLE_FILE_INFORMATION fi;
+                if (!GetFileInformationByHandle(hMeta, &fi)) {
+                    DWORD e = GetLastError();
+                    CloseHandle(hMeta);
+                    CloseHandle(hSrc);
+                    Fail(L"get file information", e);
+                }
+                CloseHandle(hMeta);
+                if (fi.dwFileAttributes & FILE_ATTRIBUTE_READONLY) {
+                    DWORD attrs = fi.dwFileAttributes & COPY_ATTR_MASK & ~FILE_ATTRIBUTE_READONLY;
+                    if (attrs == 0) attrs = FILE_ATTRIBUTE_NORMAL;
+                    if (!SetFileAttributesW(g_dstPath, attrs)) {
+                        DWORD e = GetLastError();
+                        CloseHandle(hSrc);
+                        Fail(L"clear destination read-only attribute", e);
+                    }
+                    continue;
+                }
+            }
+            CloseHandle(hSrc);
+            Fail(L"open destination file", lastErr);
+        }
+        CloseHandle(hSrc);
+        Fail(L"open destination file", lastErr);
+    }
+    if (hDst == INVALID_HANDLE_VALUE) {
+        CloseHandle(hSrc);
+        Fail(L"open destination file", lastErr ? lastErr : ERROR_ACCESS_DENIED);
+    }
+    int dstType = CheckHandleType(hDst, FALSE);
+    if (dstType != LINK_NONE) {
+        CloseHandle(hDst);
+        CloseHandle(hSrc);
+        PrintSkipFile(L"dst", dstType);
+        g_skipFiles++;
+        return;
     }
 
     LARGE_INTEGER li;
@@ -824,6 +898,17 @@ static void ProcessFile(size_t srcLen, size_t dstLen) {
         }
     }
 
+    /* 关闭句柄后复制源文件基本属性（不复制时间戳/ACL/ADS） */
+    CloseHandle(hDst);
+    CloseHandle(hSrc);
+    {
+        DWORD srcAttr = GetFileAttributesW(g_srcPath);
+        if (srcAttr == INVALID_FILE_ATTRIBUTES) Fail(L"get source file attributes", GetLastError());
+        DWORD newAttr = srcAttr & COPY_ATTR_MASK;
+        if (newAttr == 0) newAttr = FILE_ATTRIBUTE_NORMAL;
+        if (!SetFileAttributesW(g_dstPath, newAttr)) Fail(L"set destination file attributes", GetLastError());
+    }
+
     /* 文件完成输出：若比上次刷新短，先补空格再换行，避免残留字符 */
     {
         WCHAR* mp = g_msg;
@@ -843,9 +928,6 @@ static void ProcessFile(size_t srcLen, size_t dstLen) {
     g_totalRead += readSize;
     g_totalWrite += writeSize;
     g_totalSrc += srcSize;
-
-    CloseHandle(hDst);
-    CloseHandle(hSrc);
 }
 
 /* ---------- 目录处理 ---------- */
@@ -874,13 +956,13 @@ static void ProcessDirectory(size_t srcLen, size_t dstLen, BOOL isRoot) {
     int srcLink = IsLink(g_srcPath, TRUE);
     if (srcLink == LINK_NOT_EXIST) Fail(L"open source directory", ERROR_FILE_NOT_FOUND);
     if (srcLink != LINK_NONE) {
-        PrintSkipFolder(L"src");
+        PrintSkipFolder(L"src", srcLink);
         g_skipFolders++;
         return;
     }
     int dstLink = IsLink(g_dstPath, TRUE);
     if (dstLink != LINK_NONE && dstLink != LINK_NOT_EXIST) {
-        PrintSkipFolder(L"dst");
+        PrintSkipFolder(L"dst", dstLink);
         g_skipFolders++;
         return;
     }
@@ -949,8 +1031,9 @@ void WINAPI wWinMainCRTStartup(void) {
 
     BuildAbsPath(argv[1], g_srcPath);
     BuildAbsPath(argv[2], g_dstPath);
+    LocalFree(argv);
 
-    /* 根目录必须存在且是目录；相互包含或相同直接拒绝 */
+    /* 根目录必须存在且是目录；相互包含或相同直接拒绝；根是链接时跟随到真实目录 */
     CheckDirectoriesOverlap();
 
     if (!SetConsoleCtrlHandler(CtrlHandler, TRUE)) Fail(L"set console control handler", GetLastError());
