@@ -354,7 +354,7 @@ static void PrintMsgWithPadding(WCHAR* msg, int len) {
         for (int i = 0; i < pad; i++) *p++ = L' ';
     }
     *p++ = L'\r';
-    WriteStdout(L"  ", 2);
+    WriteStdout(L"    ", 4);
     WriteStdout(msg, (int)(p - msg));
     if (len > g_lastMsgLen) g_lastMsgLen = len;
 }
@@ -944,7 +944,7 @@ static void ProcessFile(size_t srcLen, size_t dstLen) {
             int pad = g_lastMsgLen - len;
             for (int i = 0; i < pad; i++) *mp++ = L' ';
         }
-        WriteStdout(L"  ", 2);
+        WriteStdout(L"    ", 4);
         WriteStdout(g_msg, (int)(mp - g_msg));
         WriteStdout(L"\r\n", 2);
         g_lastMsgLen = 0;
