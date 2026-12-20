@@ -42,6 +42,7 @@ copyc <src dir> <dst dir>
 
 - Exactly 2 arguments are required; otherwise the usage text is printed to stderr and the process exits with code 1.
 - Both `<src dir>` and `<dst dir>` must already exist. Subdirectories under `<dst dir>` are created as needed; the target root directory itself is not created.
+- Device namespace paths (`\\.\...`, `\\?\GLOBALROOT\...`, `\\?\PIPE\...`, etc.) are rejected with an error; normal `\\?\C:\...`, `\\?\UNC\...` and `\\?\Volume{GUID}\...` paths are supported.
 - Exit codes: `0` success; `1` argument error or any runtime error; `-1` (`0xFFFFFFFF`) user interruption or system close notification.
 - Links (symbolic links, junctions, hard links) and other reparse points on either side are skipped and counted, not treated as errors.
 

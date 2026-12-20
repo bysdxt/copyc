@@ -524,10 +524,41 @@ static DWORD WINAPI RefreshThread(LPVOID param) {
 
 /* ---------- 路径处理 ---------- */
 
+/* 设备命名空间路径（\\.\...、\\?\GLOBALROOT\...、\\?\PIPE\... 等）不是普通目录路径，拒绝 */
+static BOOL IsDeviceNamespacePath(const WCHAR* p) {
+    if (p[0] == L'\\' && p[1] == L'\\' && p[2] == L'.' && p[3] == L'\\') return TRUE;
+    if (p[0] == L'\\' && p[1] == L'\\' && p[2] == L'?' && p[3] == L'\\') {
+        const WCHAR* q = p + 4;
+        /* UNC 路径 */
+        if (CharEqNoCase(q[0], L'U') && CharEqNoCase(q[1], L'N') &&
+            CharEqNoCase(q[2], L'C') && q[3] == L'\\') return FALSE;
+        /* 盘符路径 */
+        if (((q[0] >= L'A' && q[0] <= L'Z') || (q[0] >= L'a' && q[0] <= L'z')) && q[1] == L':') return FALSE;
+        /* 卷 GUID 路径 \\?\Volume{GUID}\... */
+        if (CharEqNoCase(q[0], L'V') && CharEqNoCase(q[1], L'o') && CharEqNoCase(q[2], L'l') &&
+            CharEqNoCase(q[3], L'u') && CharEqNoCase(q[4], L'm') && CharEqNoCase(q[5], L'e') &&
+            q[6] == L'{') return FALSE;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static void FailUnsupportedPath(const WCHAR* path) {
+    WCHAR* p = g_msg;
+    p = AppendStr(p, L"Error: unsupported path (device namespace is not allowed): ");
+    p = AppendDisplayPath(p, path);
+    p = AppendStr(p, L"*\r\n");
+    WriteStderr(g_msg, (int)(p - g_msg));
+    RestoreConsoleTitle();
+    ExitProcess(1);
+}
+
 static void BuildAbsPath(const WCHAR* in, WCHAR* out) {
+    if (IsDeviceNamespacePath(in)) FailUnsupportedPath(in);
     DWORD n = GetFullPathNameW(in, 32768, g_workPath, NULL);
     if (n == 0) Fail(L"GetFullPathName", GetLastError());
     if (n >= 32768) Fail(L"GetFullPathName", ERROR_FILENAME_EXCED_RANGE);
+    if (IsDeviceNamespacePath(g_workPath)) FailUnsupportedPath(g_workPath);
 
     BOOL alreadyPrefixed = (n >= 4 && g_workPath[0] == L'\\' && g_workPath[1] == L'\\' &&
                             g_workPath[2] == L'?' && g_workPath[3] == L'\\');
