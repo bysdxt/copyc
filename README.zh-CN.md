@@ -50,14 +50,14 @@ copyc <src dir> <dst dir>
 ```
 L:\data\src\* => L:\data\dst\*
 ++a.txt*
-    1.50 KiB ( 100 % ) -> 0 B ( 0 % )
+    1.50 KiB ( 100 % ) -> 1.50 KiB ( 100 % )
   b.bin*
-    1.50 MiB ( 100 % ) -> 1.50 MiB ( 100 % )
+    1.50 MiB ( 100 % ) -> 0 B ( 0 % )
 L:\data\src\sub\* => L:\data\dst\sub\*
 ++c.txt*
     4 B ( 100 % ) -> 4 B ( 100 % )
 <<skip>> 0 file(s), 0 folder(s)
-<<stat>> read -> write: 1.50 MiB ( 100 % ) -> 1.50 MiB ( 100 % )
+<<stat>> read -> write: 1.50 MiB ( 100 % ) -> 1.50 KiB ( 0.09 % )
 <<stat>> cpu: 0:00:00.015, elapsed: 0:00:00.005
 ```
 
