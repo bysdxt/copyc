@@ -260,7 +260,15 @@ static void UnlockTitle(void) {
 
 static void SaveConsoleTitle(void) {
     LockTitle();
-    if (GetConsoleTitleW(g_origTitle, 32768) > 0) g_titleSaved = TRUE;
+    SetLastError(ERROR_SUCCESS);
+    DWORD n = GetConsoleTitleW(g_origTitle, 32768);
+    if (n > 0) {
+        g_origTitle[32767] = 0; /* 截断时确保终止 */
+        g_titleSaved = TRUE;
+    } else if (GetLastError() == ERROR_SUCCESS) {
+        g_origTitle[0] = 0; /* 原标题为空串，也保存以便还原为空串 */
+        g_titleSaved = TRUE;
+    }
     UnlockTitle();
 }
 
