@@ -54,8 +54,8 @@ L:\data\src\* => L:\data\dst\*
   b.bin*
     1.50 MiB ( 100 % ) -> 0 B ( 0 % )
 L:\data\src\sub\* => L:\data\dst\sub\*
-++c.txt*
-    4 B ( 100 % ) -> 4 B ( 100 % )
+  c.txt*
+    3 B ( 100 % ) -> 1 B ( 33.33 % )
 <<skip>> 0 file(s), 0 folder(s)
 <<stat>> read -> write: 1.50 MiB ( 100 % ) -> 1.50 KiB ( 0.09 % )
 <<stat>> cpu: 0:00:00.015, elapsed: 0:00:00.005
