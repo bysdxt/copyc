@@ -45,6 +45,7 @@ copyc <src dir> <dst dir>
 - Device namespace paths (`\\.\...`, `\\?\GLOBALROOT\...`, `\\?\PIPE\...`, etc.) are rejected with an error; normal `\\?\C:\...`, `\\?\UNC\...` and `\\?\Volume{GUID}\...` paths are supported.
 - Exit codes: `0` success; `1` argument error or any runtime error; `-1` (`0xFFFFFFFF`) user interruption or system close notification.
 - Links (symbolic links, junctions, hard links) and other reparse points on either side are skipped and counted, not treated as errors.
+- Security note: file-level link checks and use share the same handle, but directory traversal/creation is path-based; concurrent replacement of a parent directory with a junction/symlink during a run is not fully guarded against. Intended for local directory sync, not as a security boundary against untrusted concurrent modification.
 
 Example output (non-console, UTF-16LE on disk):
 
