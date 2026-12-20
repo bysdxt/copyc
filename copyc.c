@@ -309,7 +309,7 @@ static void Fail(const WCHAR* desc, DWORD code) {
 
 static void FailSourceSizeMismatch(UINT64 expected, UINT64 actual) {
     WCHAR* p = g_msg;
-    p = AppendStr(p, L"Error: source file size mismatch: *");
+    p = AppendStr(p, L"Error: source file size mismatch: ");
     p = AppendDisplayPath(p, g_srcPath);
     p = AppendStr(p, L"* (expected ");
     p = AppendUInt(p, expected);
@@ -323,7 +323,7 @@ static void FailSourceSizeMismatch(UINT64 expected, UINT64 actual) {
 
 static void FailDstSizeMismatch(UINT64 expected, UINT64 actual) {
     WCHAR* p = g_msg;
-    p = AppendStr(p, L"Error: destination file size mismatch: *");
+    p = AppendStr(p, L"Error: destination file size mismatch: ");
     p = AppendDisplayPath(p, g_dstPath);
     p = AppendStr(p, L"* (expected ");
     p = AppendUInt(p, expected);
@@ -436,9 +436,9 @@ static void CheckDirectoriesOverlap(void) {
 
 static void FailDirOverlap(void) {
     WCHAR* p = g_msg;
-    p = AppendStr(p, L"Error: source and destination directories overlap: *");
+    p = AppendStr(p, L"Error: source and destination directories overlap: ");
     p = AppendDisplayPath(p, g_srcPath);
-    p = AppendStr(p, L"* and *");
+    p = AppendStr(p, L"* and ");
     p = AppendDisplayPath(p, g_dstPath);
     p = AppendStr(p, L"*\r\n");
     WriteStderr(g_msg, (int)(p - g_msg));
@@ -657,7 +657,7 @@ static void PrintSkipFile(const WCHAR* side, int type) {
     p = AppendStr(p, side);
     p = AppendStr(p, L" file ");
     p = AppendStr(p, SkipReason(type));
-    p = AppendStr(p, L": *");
+    p = AppendStr(p, L": ");
     p = AppendDisplayPath(p, StrEq(side, L"src") ? g_srcPath : g_dstPath);
     p = AppendStr(p, L"*\r\n");
     WriteStdout(g_msg, (int)(p - g_msg));
@@ -669,7 +669,7 @@ static void PrintSkipFolder(const WCHAR* side, int type) {
     p = AppendStr(p, side);
     p = AppendStr(p, L" folder ");
     p = AppendStr(p, SkipReason(type));
-    p = AppendStr(p, L": *");
+    p = AppendStr(p, L": ");
     p = AppendDisplayPath(p, StrEq(side, L"src") ? g_srcPath : g_dstPath);
     p = AppendStr(p, L"*\r\n");
     WriteStdout(g_msg, (int)(p - g_msg));
@@ -691,7 +691,7 @@ static void ProcessFile(size_t srcLen, size_t dstLen) {
         DWORD err = GetLastError();
         if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) dstExists = FALSE;
     }
-    WriteStdout(dstExists ? L" *" : L"+*", 2);
+    WriteStdout(dstExists ? L"  " : L"++", 2);
     WriteStdout(name, lstrlenW(name));
     WriteStdout(L"*\r\n", 3);
 
@@ -970,9 +970,8 @@ static void ProcessDirectory(size_t srcLen, size_t dstLen, BOOL isRoot) {
     /* 先打印目录行 */
     {
         WCHAR* p = g_msg;
-        p = AppendChar(p, L'*');
         p = AppendDisplayPath(p, g_srcPath);
-        p = AppendStr(p, L"* => *");
+        p = AppendStr(p, L"* => ");
         p = AppendDisplayPath(p, g_dstPath);
         p = AppendStr(p, L"*\r\n");
         WriteStdout(g_msg, (int)(p - g_msg));
